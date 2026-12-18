@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GigShield — Guest Demo (no login)</title>
+<meta name="description" content="Paste a job, gig or freelance offer and GigShield scores it for scam red flags, works out your true hourly rate, and drafts a safe reply. No login, runs entirely in your browser.">
+<style>
+  :root {
+    --bg: #0f172a; --card: #ffffff; --ink: #0f172a; --muted: #64748b;
+    --accent: #2563eb; --accent-dark: #1d4ed8; --line: #e2e8f0;
+    --danger: #dc2626; --high: #ea580c; --caution: #d97706; --ok: #16a34a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px; background: var(--bg); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.5;
+  }
+  main { max-width: 720px; margin: 0 auto; }
+  header { color: #fff; text-align: center; padding: 12px 0 20px; }
+  header h1 { margin: 0 0 6px; font-size: 2rem; }
+  header p { margin: 0; color: #cbd5e1; }
+  .badge {
+    display: inline-block; margin-top: 12px; padding: 4px 12px; border-radius: 999px;
+    background: #1e293b; color: #93c5fd; font-size: .85rem; font-weight: 600;
+  }
+  .card {
+    background: var(--card); border-radius: 16px; padding: 20px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.35); margin-bottom: 16px;
+  }
+  label { display: block; font-weight: 700; margin-bottom: 8px; }
+  textarea {
+    width: 100%; min-height: 120px; padding: 12px; font: inherit; resize: vertical;
+    border: 2px solid var(--line); border-radius: 10px;
+  }
+  textarea:focus { outline: none; border-color: var(--accent); }
+  button {
+    width: 100%; margin-top: 12px; padding: 14px; border: 0; border-radius: 10px;
+    background: var(--accent); color: #fff; font: inherit; font-size: 1.05rem;
+    font-weight: 700; cursor: pointer;
+  }
+  button:hover, button:focus-visible { background: var(--accent-dark); }
+  .note { color: var(--muted); font-size: .9rem; margin: 12px 0 0; }
+  .verdict { border-left: 8px solid var(--muted); }
+  .verdict.danger { border-left-color: var(--danger); }
+  .verdict.high { border-left-color: var(--high); }
+  .verdict.caution { border-left-color: var(--caution); }
+  .verdict.ok { border-left-color: var(--ok); }
+  .verdict h2 { margin: 0 0 4px; font-size: 1.4rem; }
+  .score { font-size: 1.05rem; margin: 0 0 10px; }
+  .meter { height: 12px; background: var(--line); border-radius: 999px; overflow: hidden; }
+  .meter > div { height: 100%; border-radius: 999px; transition: width .3s ease; }
+  .danger .meter > div { background: var(--danger); }
+  .high .meter > div { background: var(--high); }
+  .caution .meter > div { background: var(--caution); }
+  .ok .meter > div { background: var(--ok); }
+  h3 { margin: 18px 0 6px; font-size: 1rem; }
+  ul { margin: 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+  blockquote {
+    margin: 0; padding: 12px 16px; background: #f1f5f9; border-left: 4px solid var(--accent);
+    border-radius: 0 10px 10px 0; user-select: all;
+  }
+  footer { color: #94a3b8; text-align: center; font-size: .85rem; padding: 4px 0 16px; }
+  @media (max-width: 480px) {
+    body { padding: 10px; }
+    header h1 { font-size: 1.6rem; }
+    .card { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🛡️ GigShield</h1>
+    <p>Check a job, gig or freelance offer before you take it — scam red flags,
+       your true hourly rate, and a safe reply you can send.</p>
+    <span class="badge">Guest demo · no login · nothing leaves your browser</span>
+  </header>
+
+  <section class="card">
+    <label for="offer">Paste the offer</label>
+    <textarea id="offer">Check this offer: client offers $300 for 20 hours of design work but asks me to send a $50 equipment deposit first via gift card</textarea>
+    <button id="check" type="button">Check this offer</button>
+    <p class="note">Guest demo: amounts are shown in the offer's own currency — no live FX
+       conversion here. The full GigShield agent on ASI:One does live FX conversion.</p>
+  </section>
+
+  <section id="result" aria-live="polite"></section>
+
+  <footer>GigShield guest demo · deterministic rules engine, same scoring as the ASI:One agent · works offline</footer>
+</main>
+
+<script>
+"use strict";
+/*
+ * GigShield guest demo — faithful JS port of gigshield.py (the ASI:One agent engine).
+ * Same red/green flag rules, weights and labels; same pay/hours/upfront parsing;
+ * same 0-100 risk score, verdict bands, true hourly rate and safe reply.
+ * Only difference: no live FX — amounts stay in the offer's own currency
+ * (the full agent on ASI:One converts with live FX). If pay and the upfront
+ * ask are in different currencies, the net rate is not guessed: the gross
+ * rate is shown and the missing conversion is labelled.
+ */
+
+var CURRENCY_SYMBOLS = {
+  "$": "USD", "£": "GBP", "€": "EUR", "₦": "NGN", "₹": "INR",
+  "₵": "GHS", "KSh": "KES", "R": "ZAR"
+};
+var CURRENCY_WORDS = {
+  "usd": "USD", "dollars": "USD", "dollar": "USD", "bucks": "USD",
+  "ngn": "NGN", "naira": "NGN", "gbp": "GBP", "pounds": "GBP",
+  "eur": "EUR", "euros": "EUR", "inr": "INR", "rupees": "INR",
+  "ghs": "GHS", "cedis": "GHS", "kes": "KES", "shillings": "KES",
+  "zar": "ZAR", "rand": "ZAR", "cad": "CAD", "aud": "AUD",
+  "usdt": "USDT", "usdc": "USDC"
+};
+
+// (pattern, weight, label, advice) — weights sum into a 0-100 risk score.
+var RED_FLAGS = [
+  [/\b(deposit|upfront fee|registration fee|training fee|activation fee|equipment fee|processing fee|pay (a|the|an) fee|send (me |us )?\$\d+ (first|to start))\b/i,
+   35, "Asks you to pay money before you earn any",
+   "Legit employers never charge workers to start. This alone is a walk-away."],
+  [/\b(gift ?cards?|steam cards?|itunes|google play cards?)\b/i,
+   35, "Payment or fees via gift cards",
+   "Gift cards are untraceable and unrecoverable — a classic scam rail."],
+  [/\b(crypto|bitcoin|btc|usdt|ethereum)\b.{0,40}\b(first|upfront|deposit|fee|send)\b|\b(send|pay|deposit)\b.{0,40}\b(crypto|bitcoin|btc|usdt)\b/i,
+   30, "Upfront crypto payment requested",
+   "Same as a cash deposit, but irreversible."],
+  [/\b(cash ?app|zelle|venmo|wire transfer|western union|moneygram)\b.{0,40}\b(first|upfront|deposit|fee|send)\b/i,
+   25, "Upfront payment via instant-transfer rail",
+   "Instant transfers to strangers cannot be clawed back."],
+  [/\b(cheque|check)\b.{0,60}\b(deposit|buy equipment|send (the )?rest|refund|forward)\b/i,
+   35, "Cheque + buy/send-the-rest pattern",
+   "The cheque bounces after you've sent real money. Textbook overpayment scam."],
+  [/\b(bank (account|details|login)|online banking (login|password)|card number|cvv|otp|one[- ]time (code|password)|bvn|nin|ssn|social security)\b/i,
+   30, "Asks for bank/identity secrets",
+   "No hiring process needs your OTP, BVN, card CVV or banking login."],
+  [/\b(no interview|no experience (needed|required)|anyone can (do|apply)|start (today|immediately|now),? no (questions|interview))\b/i,
+   12, "No interview / no experience needed",
+   "Real hiring screens people, especially for well-paid remote work."],
+  [/\b(telegram|whatsapp)\b.{0,50}\b(only|contact|message|dm|chat)\b|\b(contact|message|dm)\b.{0,30}\b(telegram|whatsapp)\b/i,
+   10, "Pushed off-platform to Telegram/WhatsApp only",
+   "Off-platform = no escrow, no dispute process, easy to disappear."],
+  [/\b(keep it (secret|confidential)|don'?t tell|do not tell|between (you and me|us only))\b/i,
+   15, "Secrecy pressure",
+   "Legit work doesn't need secrecy from your own bank or family."],
+  [/\b(urgent|act (now|fast|today)|limited (spots|slots)|offer expires|only \d+ (spots|slots) (left|remaining))\b/i,
+   8, "Urgency / scarcity pressure",
+   "Pressure stops you checking. Real offers survive a day of due diligence."],
+  [/\b(reship|re-?ship|package (forwarding|handler)|receive (and|&) (forward|reship) packages|money (mule|transfer agent)|process payments (through|via) your account)\b/i,
+   35, "Reshipping / money-mule pattern",
+   "You'd be laundering goods or money — criminal liability lands on you."],
+  [/\b(lottery|you (have )?won|prize winner|inheritance|unclaimed (funds|money))\b/i,
+   30, "Prize/inheritance windfall framing",
+   "You cannot win a lottery you never entered."],
+  [/\b(pay(ment)? (after|when) (you|we) (see|receive) (the )?(work|results)|free (trial|sample) (first|work)|unpaid (trial|test) (task|project|week))\b/i,
+   12, "Unpaid trial / pay-after-you-deliver with no escrow",
+   "Free work first, payment 'later', no escrow = usually no payment."],
+  [/\b(personal email|gmail\.com|yahoo\.com|hotmail\.com|outlook\.com)\b.{0,40}\b(recruiter|hr|hiring|company)\b|\b(recruiter|hr manager)\b.{0,40}@(gmail|yahoo|hotmail|outlook)\./i,
+   10, "Recruiter on a personal email domain",
+   "Real companies recruit from company domains you can verify."]
+];
+
+var GREEN_FLAGS = [
+  [/\b(contract|written agreement|offer letter)\b/i, 10, "Written contract mentioned"],
+  [/\b(escrow|milestone (payment|release)|upwork|fiverr|contra|deel|remote\.com)\b/i,
+   12, "Escrow / platform-protected payment"],
+  [/\b(interview|video call|screening call)\b/i, 8, "Real interview process"],
+  [/\b(company website|linkedin (page|profile)|registered (company|business))\b/i,
+   6, "Verifiable company presence"],
+  [/\b(paid (trial|test)|50% upfront|half upfront|deposit from (client|us))\b/i,
+   10, "Client pays upfront / paid trial"]
+];
+
+function amounts(text) {
+  // Return {value, currency, start, end} for every money mention.
+  var found = [];
+  var pat = /(?<sym>\$|£|€|₦|₹|₵)\s?(?<num1>[\d,]+(?:\.\d+)?)\s?(?<k1>k\b)?|(?<num2>[\d,]+(?:\.\d+)?)\s?(?<k2>k\b)?\s?(?<word>usd|ngn|gbp|eur|inr|ghs|kes|zar|cad|aud|usdt|usdc|dollars?|naira|pounds|euros|rupees|cedis|shillings|rand|bucks)\b/gi;
+  var m;
+  while ((m = pat.exec(text)) !== null) {
+    var value, currency;
+    if (m.groups.sym) {
+      value = parseFloat(m.groups.num1.replace(/,/g, ""));
+      if (m.groups.k1) value *= 1000;
+      currency = CURRENCY_SYMBOLS[m.groups.sym];
+    } else {
+      value = parseFloat(m.groups.num2.replace(/,/g, ""));
+      if (m.groups.k2) value *= 1000;
+      currency = CURRENCY_WORDS[m.groups.word.toLowerCase()];
+    }
+    found.push({ value: value, currency: currency, start: m.index, end: m.index + m[0].length });
+  }
+  return found;
+}
+
+function parseHours(text) {
+  var pat = /(\d+(?:\.\d+)?)\s*(?:-|–|to)?\s*(\d+(?:\.\d+)?)?\s*(hours?|hrs?)\b/gi;
+  var matches = [], m;
+  while ((m = pat.exec(text)) !== null) matches.push(m);
+  if (matches.length) {
+    m = matches[matches.length - 1]; // a later "Update: it's 10 hours" overrides the first mention
+    var lo = parseFloat(m[1]);
+    var hi = m[2] ? parseFloat(m[2]) : lo;
+    return (lo + hi) / 2;
+  }
+  m = /(\d+(?:\.\d+)?)\s*(days?|weeks?)\b/i.exec(text);
+  if (m) {
+    var n = parseFloat(m[1]);
+    return m[2].toLowerCase().indexOf("day") === 0 ? n * 8 : n * 40;
+  }
+  if (/\bper hour\b|\/ ?hr\b|hourly\b/i.test(text)) return 1.0;
+  return null;
+}
+
+function parseOffer(text) {
+  var offer = {
+    raw: text, payAmount: null, payCurrency: "USD", hours: null,
+    upfrontAmount: null, upfrontCurrency: "USD", riskScore: 0, red: [], green: []
+  };
+  var low = text.toLowerCase();
+  var money = amounts(text);
+
+  // Upfront ask = a money mention near pay/deposit/fee/send-first language.
+  var upfrontIdx = null;
+  for (var i = 0; i < money.length; i++) {
+    var before = low.slice(Math.max(0, money[i].start - 50), money[i].start);
+    var after = low.slice(money[i].start, money[i].start + 30);
+    if (/\b(deposit|fee|upfront|activation|registration|training|equipment)\b/.test(before + after) ||
+        /\b(send|pay)\b[^.]{0,25}$/.test(before)) {
+      upfrontIdx = i;
+      offer.upfrontAmount = money[i].value;
+      offer.upfrontCurrency = money[i].currency;
+      break;
+    }
+  }
+
+  // Pay = largest remaining money mention (offers advertise the big number).
+  var rest = money.filter(function (_, idx) { return idx !== upfrontIdx; });
+  if (rest.length) {
+    var best = rest[0];
+    rest.forEach(function (entry) { if (entry.value > best.value) best = entry; });
+    offer.payAmount = best.value;
+    offer.payCurrency = best.currency;
+  }
+
+  offer.hours = parseHours(text);
+
+  RED_FLAGS.forEach(function (flag) {
+    if (flag[0].test(low)) offer.red.push({ weight: flag[1], label: flag[2], advice: flag[3] });
+  });
+  GREEN_FLAGS.forEach(function (flag) {
+    if (flag[0].test(low)) offer.green.push({ weight: flag[1], label: flag[2] });
+  });
+
+  var score = offer.red.reduce(function (s, f) { return s + f.weight; }, 0) -
+              offer.green.reduce(function (s, f) { return s + f.weight; }, 0);
+  offer.riskScore = Math.max(0, Math.min(100, score));
+  // Python: offer.red.sort(reverse=True) on (weight, label, advice) tuples.
+  offer.red.sort(function (a, b) {
+    if (b.weight !== a.weight) return b.weight - a.weight;
+    if (a.label !== b.label) return a.label < b.label ? 1 : -1;
+    if (a.advice !== b.advice) return a.advice < b.advice ? 1 : -1;
+    return 0;
+  });
+  return offer;
+}
+
+function fmt(amount, currency) {
+  var symbol = { USD: "$", GBP: "£", EUR: "€", NGN: "₦", INR: "₹", GHS: "₵", ZAR: "R" }[currency] || "";
+  var num = amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return symbol ? symbol + num : num + " " + currency;
+}
+
+function fmtWhole(amount, currency) {
+  var symbol = { USD: "$", GBP: "£", EUR: "€", NGN: "₦", INR: "₹", GHS: "₵", ZAR: "R" }[currency] || "";
+  var num = amount.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  return symbol ? symbol + num : num + " " + currency;
+}
+
+function fmtG(n) { // Python f"{n:g}"
+  return String(parseFloat(n.toPrecision(6)));
+}
+
+function verdictFor(score) {
+  if (score >= 50) return ["🚨 WALK AWAY", "This matches known scam patterns. Do not send money, ID, or bank details."];
+  if (score >= 28) return ["⚠️ HIGH RISK", "Serious red flags. Verify the company independently before any reply."];
+  if (score >= 12) return ["🟡 CAUTION", "Some warning signs. Get a contract and escrow before starting."];
+  return ["🟢 LOOKS LEGIT", "No major red flags found. Still get terms in writing before you start."];
+}
+
+function analyzeOffer(text) {
+  var clean = (text || "").trim();
+  if (clean.length < 15 || ["hi", "hello", "help", "start"].indexOf(clean.toLowerCase()) !== -1) {
+    return { help: true };
+  }
+
+  var offer = parseOffer(clean);
+  var verdict = verdictFor(offer.riskScore);
+  var sameCurrency = offer.upfrontAmount === null || offer.upfrontCurrency === offer.payCurrency;
+
+  // Money maths — in the offer's own currency (guest demo: no live FX).
+  var maths = [];
+  if (offer.payAmount !== null) {
+    maths.push("Advertised pay: **" + fmt(offer.payAmount, offer.payCurrency) + "**");
+  }
+  if (offer.upfrontAmount !== null) {
+    var line = "Upfront they want from you: **" + fmt(offer.upfrontAmount, offer.upfrontCurrency) + "**";
+    if (sameCurrency && offer.payAmount) {
+      line += " — that's **" + Math.round(100 * offer.upfrontAmount / offer.payAmount) +
+              "% of the advertised pay**, gone before you earn a cent";
+    }
+    maths.push(line);
+  }
+  var trueRate = null;
+  if (offer.payAmount !== null && offer.hours) {
+    if (sameCurrency) {
+      var net = offer.payAmount - (offer.upfrontAmount || 0);
+      trueRate = net / offer.hours;
+      maths.push("True rate: **" + fmt(trueRate, offer.payCurrency) + "/hour** (" +
+                 fmtG(offer.hours) + "h, after any upfront ask)");
+    } else {
+      trueRate = offer.payAmount / offer.hours;
+      maths.push("Gross rate: **" + fmt(trueRate, offer.payCurrency) + "/hour** (" +
+                 fmtG(offer.hours) + "h, before the upfront ask — pay and upfront are in " +
+                 "different currencies, and this guest demo does no FX conversion, so the " +
+                 "net rate isn't guessed)");
+    }
+    // Python compares the USD rate to 150; without FX that test only applies
+    // when the offer itself is already in USD/USDT/USDC.
+    if (trueRate > 150 && offer.riskScore >= 12 &&
+        ["USD", "USDT", "USDC"].indexOf(offer.payCurrency) !== -1) {
+      maths.push("⚠️ That hourly rate is far above market for no-interview work — " +
+                 "bait pricing is itself a red flag.");
+    }
+  }
+
+  // Safe reply + counter (counter in the offer's own currency).
+  var safeReply;
+  if (offer.riskScore >= 28) {
+    safeReply = "Thanks for the offer. I don't pay deposits or fees to start work, and I " +
+      "only work under a written contract with payment via escrow or a recognised platform. " +
+      "If you can do that, send the company registration and contract and I'll review them.";
+  } else if (offer.payAmount && offer.hours) {
+    safeReply = "Thanks for the offer. Based on " + fmtG(offer.hours) + " hours, I can do " +
+      "this for **" + fmtWhole(offer.payAmount * 1.2, offer.payCurrency) + "** with 50% " +
+      "upfront via escrow and the rest on delivery, under a short written agreement. " +
+      "Happy to start once that's set up.";
+  } else {
+    safeReply = "Thanks for the offer. Please send the scope, timeline, total pay and " +
+      "payment method in writing, plus a contract or escrow arrangement, and I'll confirm.";
+  }
+
+  return {
+    help: false,
+    verdict: verdict[0],
+    verdictLine: verdict[1],
+    riskScore: offer.riskScore,
+    red: offer.red,
+    green: offer.green,
+    maths: maths,
+    safeReply: safeReply,
+    payAmount: offer.payAmount, payCurrency: offer.payCurrency,
+    hours: offer.hours,
+    upfrontAmount: offer.upfrontAmount, upfrontCurrency: offer.upfrontCurrency,
+    trueRate: trueRate
+  };
+}
+
+/* ---- Browser UI (skipped when this script is run headlessly under Node) ---- */
+if (typeof document !== "undefined") {
+  var escapeHtml = function (s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  };
+  var bold = function (s) {
+    return escapeHtml(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  };
+
+  var render = function () {
+    var text = document.getElementById("offer").value;
+    var r = analyzeOffer(text);
+    var box = document.getElementById("result");
+    if (r.help) {
+      box.innerHTML = '<section class="card"><h2>🛡️ GigShield — check an offer before you take it</h2>' +
+        "<p>Paste any job, gig or freelance offer and I'll score it for scam red flags, " +
+        "work out your true hourly pay, and draft a safe reply.</p>" +
+        "<p><strong>Try:</strong> Client offers $300 for 20 hours of design work, but asks " +
+        "me to send a $50 equipment deposit first via gift card</p></section>";
+      return;
+    }
+    var band = r.riskScore >= 50 ? "danger" : r.riskScore >= 28 ? "high" :
+               r.riskScore >= 12 ? "caution" : "ok";
+    var html = '<section class="card verdict ' + band + '">' +
+      "<h2>🛡️ GigShield verdict: " + escapeHtml(r.verdict) + "</h2>" +
+      '<p class="score"><strong>Risk score: ' + r.riskScore + "/100</strong> — " +
+      escapeHtml(r.verdictLine) + "</p>" +
+      '<div class="meter" role="img" aria-label="Risk score ' + r.riskScore + ' out of 100">' +
+      '<div style="width:' + r.riskScore + '%"></div></div>';
+    if (r.red.length) {
+      html += "<h3>Red flags found:</h3><ul>" + r.red.map(function (f) {
+        return "<li>(+" + f.weight + ") <strong>" + escapeHtml(f.label) + ".</strong> " +
+               escapeHtml(f.advice) + "</li>";
+      }).join("") + "</ul>";
+    }
+    if (r.green.length) {
+      html += "<h3>Good signs:</h3><ul>" + r.green.map(function (f) {
+        return "<li>(−" + f.weight + ") " + escapeHtml(f.label) + "</li>";
+      }).join("") + "</ul>";
+    }
+    if (r.maths.length) {
+      html += "<h3>The money maths:</h3><ul>" + r.maths.map(function (line) {
+        return "<li>" + bold(line) + "</li>";
+      }).join("") + "</ul>" +
+      '<p class="note">Guest demo: amounts in the offer\'s own currency, no live FX. ' +
+      "The full GigShield agent on ASI:One does live FX conversion.</p>";
+    }
+    html += "<h3>Safe reply you can send:</h3><blockquote>" + bold(r.safeReply) + "</blockquote>" +
+      '<p class="note">Paste another offer any time — or add the hours/pay and I\'ll redo the maths.</p>' +
+      "</section>";
+    box.innerHTML = html;
+  };
+
+  document.getElementById("check").addEventListener("click", render);
+  render(); // show the prefilled example's verdict straight away
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    parseOffer: parseOffer, analyzeOffer: analyzeOffer,
+    verdictFor: verdictFor, fmt: fmt
+  };
+}
+</script>
+</body>
+</html>

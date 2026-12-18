@@ -13,6 +13,14 @@ conversion, and drafts a **safe reply** — in about a second.
 > deposit (+35). True rate $12.50/hour after the $50 ask (17% of advertised
 > pay). Safe reply drafted. No money, ID or bank details sent.
 
+## Guest demo (no login) — v2 feedback update
+
+Peer feedback said the ASI:One demo link hits a login wall, so v2 ships a
+no-login guest demo: open `docs/guest-demo.html` (or the GitHub Pages site
+for this repo, served from `docs/`) and paste an offer — same scoring
+engine, runs entirely in your browser, works offline. Amounts stay in the
+offer's own currency there; the full ASI:One agent does live FX.
+
 ## Why this agent deserves to be hired
 
 Freelancers, students and remote-job seekers get scam offers weekly:
@@ -74,5 +82,6 @@ this first, before polishing anything.
 | `register_stub.py` | Prints deterministic address + registration card |
 | `fetch_users_ping.py` | Merry Shipmas hashed telemetry (official snippet) |
 | `tests/test_gigshield.py` | 7 offline tests (scam, legit, FX maths, follow-up, SLA) |
+| `docs/guest-demo.html` / `docs/index.html` | No-login guest demo (v2), same engine in JS |
 
 MIT licensed. Built for Merry Shipmas, Dec 2026.
